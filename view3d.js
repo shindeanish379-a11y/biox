@@ -71,6 +71,7 @@ function makeBuildings() {
     const x0 = ox + b[s] * 5e-6 * k, z0 = oz - b[s + 1] * 5e-6 * KY; if (x0 * x0 + z0 * z0 > R2 * 1.02) continue;
     let pts = [], far = false, base = Infinity; for (let j = 0; j < m; j++) { const x = ox + b[s + j * 2] * 5e-6 * k, z = oz - b[s + j * 2 + 1] * 5e-6 * KY; if (x * x + z * z > R2) { far = true; break; } pts.push(new THREE.Vector2(x, z)); base = Math.min(base, G.at(x, z)); }
     if (far) continue;
+    if (DESIGN.clear && plot) { const x = pts.reduce((s, p) => s + p.x, 0) / pts.length, z = pts.reduce((s, p) => s + p.y, 0) / pts.length; if (inRing(site.lat - z / KY, site.lon + x / k, plot.ring)) continue; }
     let area = THREE.ShapeUtils.area(pts); if (area < 0) { pts.reverse(); area = -area; } if (area < 8) continue;
     const top = base + (h0 || guess(area)), c = h0 ? KNOWN : GUESS; n++; known += h0 > 0; model.foot.push([pts, top]);
     for (let j = 0; j < pts.length; j++) { const p = pts[j], q = pts[(j + 1) % pts.length], l = Math.hypot(q.x - p.x, q.y - p.y) || 1, nx = (q.y - p.y) / l, nz = -(q.x - p.x) / l, v = pos.length / 3; pos.push(p.x, base - 2, p.y, q.x, base - 2, q.y, q.x, top, q.y, p.x, top, p.y); for (let t = 0; t < 4; t++) { nor.push(nx, 0, nz); col.push(c.r, c.g, c.b); } ix.push(v, v + 2, v + 1, v, v + 3, v + 2); }
@@ -88,8 +89,8 @@ function makeTrees() {
   const cap = 14000, step = Math.max(1, spots.length / cap), big = Math.min(2.6, Math.sqrt(step)), n = Math.floor(spots.length / step);
   const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial(), n), trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.12, .18, 1, 5), new THREE.MeshLambertMaterial({color: '#6b5640'}), n), o = new THREE.Object3D(), tone = ['#3f7f4c', '#5b9450', '#2f6b45', '#7aa24f'].map(c => new THREE.Color(c)), sea = ['#2f8a6b', '#3f9a78'].map(c => new THREE.Color(c));
   for (let i = 0; i < n; i++) { const [x, z, v] = spots[Math.floor(i * step)], y = G.at(x, z), w = v === 95, h = (w ? 3.5 + rnd() * 2.5 : 7 + rnd() * 6) * (1 + (big - 1) * .45), r = (w ? 2.4 : 3.1 + rnd() * 1.8) * big;
-    o.rotation.set(0, rnd() * 6, 0); o.position.set(x, y + h * .66, z); o.scale.set(r, h * .4, r); o.updateMatrix(); crown.setMatrixAt(i, o.matrix); crown.setColorAt(i, w ? sea[i % 2] : tone[rnd() * 4 | 0]);
-    o.position.y = y + h * .25; o.scale.set(big * 1.6, h * .5, big * 1.6); o.updateMatrix(); trunk.setMatrixAt(i, o.matrix); }
+    o.rotation.set(0, rnd() * 6, 0); o.position.set(x, y + h * .66, z); const gone = model.mine?.some(q => inPoly(x, z, q)); o.scale.set(r, h * .4, r); if (gone) o.scale.setScalar(0); o.updateMatrix(); crown.setMatrixAt(i, o.matrix); crown.setColorAt(i, w ? sea[i % 2] : tone[rnd() * 4 | 0]);
+    o.position.y = y + h * .25; o.scale.set(big * 1.6, h * .5, big * 1.6); if (gone) o.scale.setScalar(0); o.updateMatrix(); trunk.setMatrixAt(i, o.matrix); }
   crown.castShadow = true; crown.receiveShadow = true; const g = new THREE.Group(); g.add(crown, trunk); model.trees = n; return g;
 }
 function makeMark() {
@@ -124,10 +125,10 @@ function rooftops() {
   if (model.roof) return model.roof;
   const half = Math.min(G.R * .96, 350), reach = Math.min(G.R, half + 250), s = 3, n = Math.ceil(2 * reach / s), h = new Float32Array(n * n), built = new Uint8Array(n * n); let top = 0;
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) h[r * n + c] = G.at((c + .5) * s - reach, (r + .5) * s - reach);
-  for (const [pts, y] of model.foot) {
+  for (const [pts, y, mine] of model.foot) {
     const zs = pts.map(p => p.y), r0 = Math.max(0, Math.ceil((Math.min(...zs) + reach) / s - .5)), r1 = Math.min(n - 1, Math.floor((Math.max(...zs) + reach) / s - .5));
     for (let r = r0; r <= r1; r++) { const z = (r + .5) * s - reach, xs = []; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) if ((pts[i].y > z) !== (pts[j].y > z)) xs.push(pts[i].x + (z - pts[i].y) / (pts[j].y - pts[i].y) * (pts[j].x - pts[i].x)); xs.sort((a, b) => a - b);
-      for (let i = 0; i + 1 < xs.length; i += 2) for (let c = Math.max(0, Math.ceil((xs[i] + reach) / s - .5)); c <= Math.min(n - 1, Math.floor((xs[i + 1] + reach) / s - .5)); c++) { h[r * n + c] = Math.max(h[r * n + c], y); built[r * n + c] = 1; } }
+      for (let i = 0; i + 1 < xs.length; i += 2) for (let c = Math.max(0, Math.ceil((xs[i] + reach) / s - .5)); c <= Math.min(n - 1, Math.floor((xs[i + 1] + reach) / s - .5)); c++) { h[r * n + c] = Math.max(h[r * n + c], y); built[r * n + c] = mine ? 2 : built[r * n + c] || 1; } }
   }
   for (const v of h) top = Math.max(top, v);
   return model.roof = {half, reach, s, n, h, built, top};
@@ -197,6 +198,7 @@ function layPlants() {
   for (let r = 0; r < n; r++) for (let cc = 0; cc < n; cc++) {
     const x = (cc + .5) * s - reach, z = (r + .5) * s - reach; if (x < box.x0 || x > box.x1 || z < box.z0 || z > box.z1) continue;
     const lat = site.lat - z / KY, lon = site.lon + x / k; if (!inRing(lat, lon, ring)) continue; all++;
+    if (q.built[r * n + cc] === 2) continue;
     const lc = coverAt(lat, lon); if (lc === 10 || lc === 95) { trees++; continue; } if (lc === 80 || lc === 90 || q.built[r * n + cc]) continue;
     if (roads.some(([l, w]) => segDist(lat, lon, l) < w) || brooks.some(l => segDist(lat, lon, l) < 5) || ponds.some(f => dist(lat, lon, f.geometry) < 2)) continue;
     open.push({at: r * n + cc, x, z, edge: segDist(lat, lon, ring)});
@@ -241,26 +243,161 @@ function plantsChanged() {
     <div class="v3-line"><button id="v3-shuffle">Another layout</button><button id="v3-closer">Go to plot</button></div>
     <p class="soft">Shown fully grown, at the middle of the recorded height range. Crown widths are our estimate. Colours only tell the plants apart. A botanist must review the plants, and the layout ignores pipes, cables and soil depth.</p>`;
   el.querySelectorAll('[data-plant]').forEach(b => b.onclick = () => openCard(D.byName.get(b.dataset.plant), null));
-  $('#v3-shuffle').onclick = () => { PLANTS.seed++; plantsChanged(); $('#v3-shuffle').focus({preventScroll: true}); }; $('#v3-closer').onclick = toPlot;
+  $('#v3-shuffle').onclick = () => { PLANTS.seed++; plantsChanged(); if (DESIGN.list.length) designPanel(); $('#v3-shuffle').focus({preventScroll: true}); }; $('#v3-closer').onclick = () => toPlot();
 }
-function toPlot() { // stand close to the plot
+function toPlot(top) { // stand close to the plot
   const reach = Math.max(25, ...plot.pts.map(q => metres(site.lat, site.lon, q[0], q[1]))), y = G.at(0, 0), wide = Math.max(1, 1.45 / camera.aspect);
-  controls.minDistance = Math.min(controls.minDistance, reach * .6); controls.target.set(0, y, 0); camera.position.set(reach * 1.3 * wide, y + reach * 1.9 * wide, reach * 2.7 * wide); controls.update(); draw();
+  controls.minDistance = Math.min(controls.minDistance, reach * .6); controls.target.set(0, y, 0); if (top === true) camera.position.set(0, y + reach * 4.1 * wide, reach * .05); else camera.position.set(reach * 1.3 * wide, y + reach * 1.9 * wide, reach * 2.7 * wide); controls.update(); draw();
+}
+/* ---------- the user's own building ---------- */
+const DESIGN = {key: '', list: [], fh: 3.2, clear: false}; // list: {p: [[latitude, longitude]…], n: floors}
+let sketch = null; // {pts: [Vector2…], at: pointer, move: index of a building being moved}
+const inPoly = (x, z, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i].y > z) !== (p[j].y > z) && x < (p[j].x - p[i].x) * (z - p[i].y) / (p[j].y - p[i].y) + p[i].x) c = !c; return c; };
+const flat = b => b.p.map(q => new THREE.Vector2(X(q[1]), Z(q[0]))), geo = l => l.map(p => [site.lat - p.y / KY, site.lon + p.x / kx(site.lat)]);
+const sizeOf = l => Math.abs(THREE.ShapeUtils.area(l)), sides = l => l.map((p, i) => [p, l[(i + 1) % l.length]]);
+const crosses = ([a, b], [c, d]) => { const t = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x); return t(a, b, c) * t(a, b, d) < -1e-9 && t(c, d, a) * t(c, d, b) < -1e-9; };
+function loadDesign() {
+  const key = plot ? plot.pts.map(q => q.map(v => (+v).toFixed(6))).join() : ''; if (key === DESIGN.key) return; let d = null; try { d = JSON.parse(localStorage.getItem('biox-design') || '{}')[key]; } catch (e) { /* storage is off */ }
+  sketch = null; Object.assign(DESIGN, {key, list: Array.isArray(d?.list) ? d.list : [], fh: +d?.fh || 3.2, clear: !!d?.clear});
+}
+function keepDesign() { try { const all = JSON.parse(localStorage.getItem('biox-design') || '{}'); delete all[DESIGN.key]; if (DESIGN.list.length || DESIGN.clear) all[DESIGN.key] = {list: DESIGN.list, fh: DESIGN.fh, clear: DESIGN.clear}; const k = Object.keys(all); if (k.length > 20) delete all[k[0]]; localStorage.setItem('biox-design', JSON.stringify(all)); } catch (e) { /* storage is off */ } }
+const noBuilding = () => !plot ? 'Draw your plot boundary first. The building goes inside it.' : renderExpected.c.res.d === 0 ? 'This plot is in or touches a protected area. The app does not place buildings here.' : renderExpected.c.lc === 80 ? 'This plot is mostly on water.' : '';
+const inPlot = p => { const lat = site.lat - p.y / KY, lon = site.lon + p.x / kx(site.lat); return inRing(lat, lon, plot.ring) || segDist(lat, lon, plot.ring) < .3; };
+function wrongShape(l, skip = -1) {
+  if (l.length < 3 || sizeOf(l) < 9) return 'That is too small. A building needs at least 9 sq m.';
+  const s = sides(l); if (s.some((a, i) => s.some((b, j) => j > i && crosses(a, b)))) return 'The walls cross each other.';
+  if (s.some(([a, b]) => { const n = Math.ceil(a.distanceTo(b)); for (let i = 0; i <= n; i++) if (!inPlot(a.clone().lerp(b, i / n))) return true; return false; })) return 'The building must stay inside your plot.';
+  if (DESIGN.list.some((b, i) => { if (i === skip) return false; const q = flat(b); return sides(q).some(a => s.some(c => crosses(a, c))) || inPoly(l[0].x, l[0].y, q) || inPoly(q[0].x, q[0].y, l); })) return 'It overlaps your other building.';
+  return '';
+}
+const standsAt = l => { let b = Infinity; for (const p of l) b = Math.min(b, G.at(p.x, p.y)); return b; };
+function placeDesign() { // hand the proposed buildings to the sun and planting sums
+  model.mine = DESIGN.list.map(flat); model.foot = [...model.foot0, ...model.mine.map((l, i) => [l, standsAt(l) + DESIGN.list[i].n * DESIGN.fh, true])]; model.roof = model.year = model.hours = null;
+}
+const drop = o => { if (!o) return; o.traverse(q => { q.geometry?.dispose(); q.material?.dispose(); q.isInstancedMesh && q.dispose(); }); model.group.remove(o); };
+function drawDesign() {
+  drop(model.designMesh); model.designMesh = null; if (!DESIGN.list.length) return; const g = new THREE.Group();
+  model.mine.forEach((l, i) => {
+    const pts = THREE.ShapeUtils.area(l) < 0 ? [...l].reverse() : l, base = standsAt(l), top = base + DESIGN.list[i].n * DESIGN.fh, pos = [], ix = [], line = [];
+    for (const [p, q] of sides(pts)) { const v = pos.length / 3; pos.push(p.x, base - 2, p.y, q.x, base - 2, q.y, q.x, top, q.y, p.x, top, p.y); ix.push(v, v + 2, v + 1, v, v + 3, v + 2); for (let f = 0; f <= DESIGN.list[i].n; f++) { const y = base + f * DESIGN.fh; line.push(p.x, y, p.y, q.x, y, q.y); } line.push(p.x, base, p.y, p.x, top, p.y); }
+    const v = pos.length / 3; pts.forEach(p => pos.push(p.x, top, p.y)); THREE.ShapeUtils.triangulateShape(pts, []).forEach(f => ix.push(v + f[0], v + f[2], v + f[1]));
+    const e = new THREE.BufferGeometry(); e.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); e.setIndex(ix); const flatG = e.toNonIndexed(); flatG.computeVertexNormals(); e.dispose();
+    const m = new THREE.Mesh(flatG, new THREE.MeshLambertMaterial({color: '#8fb3dc', side: THREE.DoubleSide})); m.castShadow = m.receiveShadow = true;
+    const w = new THREE.BufferGeometry(); w.setAttribute('position', new THREE.Float32BufferAttribute(line, 3)); g.add(m, new THREE.LineSegments(w, new THREE.LineBasicMaterial({color: '#274b75'})));
+  });
+  model.group.add(model.designMesh = g);
+}
+function remake(name, make) { drop(model[name]); model.group.add(model[name] = make()); }
+function designChanged(clearToo) {
+  keepDesign(); if (clearToo) { remake('buildingsMesh', makeBuildings); model.foot0 = model.foot; model.buildingsMesh.visible = SHOW.buildings; }
+  placeDesign(); remake('treesMesh', makeTrees); drawDesign(); sunChanged(true); plantsChanged(); designPanel();
+}
+// what the proposal does to the site
+function designSums() {
+  const l = model.mine, foot = l.reduce((s, q) => s + sizeOf(q), 0), built = l.reduce((s, q, i) => s + sizeOf(q) * DESIGN.list[i].n, 0), o = {foot, built, trees: 0, mang: 0, old: 0, stream: Infinity};
+  l.forEach((q, i) => {
+    const xs = q.map(p => p.x), zs = q.map(p => p.y); let n = 0, t = 0, m = 0, e = 0;
+    for (let x = Math.min(...xs) + .5; x < Math.max(...xs); x++) for (let z = Math.min(...zs) + .5; z < Math.max(...zs); z++) if (inPoly(x, z, q)) { n++; const v = coverAt(site.lat - z / KY, site.lon + x / kx(site.lat)); t += v === 10; m += v === 95; e += model.near.some(f => inPoly(x, z, f)); }
+    const a = sizeOf(q) / (n || 1); o.trees += t * a; o.mang += m * a; o.old += e * a;
+    for (const [lat, lon] of DESIGN.list[i].p) for (const f of D.streams.features) o.stream = Math.min(o.stream, dist(lat, lon, f.geometry));
+  });
+  // December sun on the ground that stays open, with and without the proposal
+  const {l: cells} = siteCells(); if (cells.length) { o.after = mean(sunHours(11, cells)); const keep = [model.roof, model.foot]; model.roof = null; model.foot = model.foot0; o.before = mean(sunHours(11, cells)); [model.roof, model.foot] = keep; }
+  return o;
+}
+const sq = v => Math.round(v).toLocaleString('en-IN') + ' sq m', half = v => String(Math.round(v * 2) / 2);
+function designPanel(say = '') {
+  const el = $('#v3-design'), why = noBuilding(); if (why) { el.innerHTML = `<p>${why}</p>`; return; }
+  const L = DESIGN.list, P = PLANTS.on ? model.plants?.P : null;
+  let sums = '';
+  if (L.length) {
+    const bounds = plot.ring.map(q => [X(q[0]), Z(q[1])]), x0 = Math.min(...bounds.map(q => q[0])), x1 = Math.max(...bounds.map(q => q[0])), z0 = Math.min(...bounds.map(q => q[1])), z1 = Math.max(...bounds.map(q => q[1]));
+    model.near = model.foot0.map(f => f[0]).filter(f => f.some(p => p.x > x0 && p.x < x1 && p.y > z0 && p.y < z1));
+    const o = designSums(), c = renderExpected.c, r = (a, b) => `<div class="v3-sum"><span>${a}</span><b>${b}</b></div>`;
+    sums = r('Ground covered', `${sq(o.foot)}, ${Math.round(o.foot / plot.m2 * 100)}% of plot`) + r('Floor area', sq(o.built)) + r('Floor area ÷ plot area (FSI)', (o.built / plot.m2).toFixed(2)) + r('Plot not built on', sq(Math.max(0, plot.m2 - o.foot)))
+      + (o.after != null ? r('December sun on open ground', `${half(o.before)} h before, ${half(o.after)} h after`) : '') + (P?.length ? r('Open ground left for planting', `${sq(model.plants.area)}, ${Math.round(model.plants.area / plot.m2 * 100)}% of plot`) : '')
+      + (o.trees >= 5 ? `<p class="v3-warn"><b>It stands on about ${sq(o.trees)} of existing trees.</b> Try to move it to open ground.</p>` : `<p class="v3-ok">It avoids the tree cover on our map.</p>`)
+      + (o.mang >= 1 ? '<p class="v3-warn"><b>It stands on mangroves.</b> Move it, and check the coastal zone rules.</p>' : '') + (o.stream < 30 ? `<p class="v3-warn"><b>A stream runs about ${Math.round(o.stream)} m away.</b> Keep its natural channel and a planted edge.</p>` : '')
+      + (o.old >= 5 ? '<p class="v3-warn">It overlaps a building on the map. Tick the box below to clear the old buildings from the view.</p>' : '') + (c.esz.d === 0 ? '<p class="v3-warn">Our map places this plot in an eco-sensitive zone. Ask the authorities before you design.</p>' : '');
+  }
+  el.innerHTML = `${say ? `<p class="v3-warn" role="alert">${say}</p>` : ''}
+    ${L.map((b, i) => `<div class="v3-bld"><b>Building ${L.length > 1 ? i + 1 : ''}</b> · ${sq(sizeOf(model.mine[i]))}, ${(b.n * DESIGN.fh).toFixed(1).replace('.0', '')} m high
+      <div class="v3-line"><button data-do="less" data-i="${i}" aria-label="One floor less">−</button><label class="v3-floors"><input type="number" min="1" max="60" value="${b.n}" data-floors="${i}" aria-label="Floors"> floors</label><button data-do="more" data-i="${i}" aria-label="One floor more">+</button></div>
+      <div class="v3-line"><button data-do="move" data-i="${i}">Move</button><button data-do="turn" data-i="${i}">Turn 15°</button><button data-do="gone" data-i="${i}">Remove</button></div></div>`).join('')}
+    <div class="v3-line"><button data-do="draw" class="v3-main">${L.length ? 'Draw another building' : 'Draw the footprint'}</button></div>
+    <div class="v3-line v3-quick">or a block <input type="number" id="v3-w" min="3" max="200" value="12" aria-label="Width in metres"> × <input type="number" id="v3-d" min="3" max="200" value="18" aria-label="Depth in metres"> m <button data-do="block">Place</button></div>
+    ${sums}
+    <label><input type="checkbox" data-clear${DESIGN.clear ? ' checked' : ''}> Clear existing buildings from the plot</label>
+    <label>Height of one floor <input type="number" id="v3-fh" min="2.4" max="8" step="0.1" value="${DESIGN.fh}"> m</label>
+    <p class="soft">For early ideas only. It does not check building rules, setbacks, parking or paths. Kept on this computer only.</p>`;
+}
+function tryShape(i, l) { const w = wrongShape(l, i); if (w) return designPanel(w); DESIGN.list[i].p = geo(l); designChanged(); }
+const middle = l => l.reduce((s, p) => s.add(p), new THREE.Vector2()).divideScalar(l.length);
+function quickBlock(w, d) { // along the longest side of the plot, on the ground that is most open
+  const r = plot.ring.map(q => new THREE.Vector2(X(q[0]), Z(q[1]))); let a = 0, long = 0; for (let i = 1; i < r.length; i++) { const v = r[i].clone().sub(r[i - 1]); if (v.length() > long) { long = v.length(); a = v.angle(); } }
+  const xs = r.map(p => p.x), zs = r.map(p => p.y), O = new THREE.Vector2(); let best = null, any = false;
+  for (const t of [a, a + Math.PI / 2]) for (let i = 1; i < 24; i++) for (let j = 1; j < 24; j++) {
+    const c = new THREE.Vector2(Math.min(...xs) + (Math.max(...xs) - Math.min(...xs)) * i / 24, Math.min(...zs) + (Math.max(...zs) - Math.min(...zs)) * j / 24), l = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector2(x * w / 2, y * d / 2).rotateAround(O, t).add(c));
+    if (!l.every(inPlot) || wrongShape(l)) continue; any = true; let bad = 0; for (let u = 0; u <= 4; u++) for (let v = 0; v <= 4; v++) { const p = l[0].clone().lerp(l[1], u / 4).lerp(l[3].clone().lerp(l[2], u / 4), v / 4), k = coverAt(site.lat - p.y / KY, site.lon + p.x / kx(site.lat)); bad += k === 10 || k === 95 || k === 80 ? 3 : 0; if (model.foot0.some(f => Math.abs(f[0][0].x - p.x) < 120 && Math.abs(f[0][0].y - p.y) < 120 && inPoly(p.x, p.y, f[0]))) bad += 2; }
+    const s = -bad * 100 + segDist(site.lat - c.y / KY, site.lon + c.x / kx(site.lat), plot.ring) * .1; if (!best || s > best.s) best = {s, l};
+  }
+  if (!any) return designPanel('A block of that size does not fit in the plot.'); DESIGN.list.push({p: geo(best.l), n: 3}); designChanged();
+}
+/* drawing on the ground: click the corners, click the first one again to finish */
+function groundAt(e) { // where the pointer meets the ground
+  const b = renderer.domElement.getBoundingClientRect(), r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera); if (r.ray.direction.y > -.02) return null;
+  let y = G.at(controls.target.x, controls.target.z), p; for (let i = 0; i < 6; i++) { p = r.ray.at((y - r.ray.origin.y) / r.ray.direction.y, new THREE.Vector3()); y = G.at(p.x, p.z); } return new THREE.Vector2(p.x, p.z);
+}
+const onScreen = p => { const b = renderer.domElement.getBoundingClientRect(), v = new THREE.Vector3(p.x, G.at(p.x, p.y), p.y).project(camera); return [b.left + (v.x + 1) / 2 * b.width, b.top + (1 - v.y) / 2 * b.height]; };
+function squared(p) { // pull a nearly square corner square
+  const s = sketch.pts, n = s.length; if (n < 2 || !$('#v3-square').checked) return p; const b = s[n - 1], u = b.clone().sub(s[n - 2]).normalize(), v = new THREE.Vector2(-u.y, u.x), w = p.clone().sub(b), a = w.dot(u), c = w.dot(v), L = w.length();
+  let dir = Math.abs(c) < L * .2 ? u : Math.abs(a) < L * .2 ? v : null; if (!dir) return p; let t = w.dot(dir); if (n > 2) { const q = s[0].clone().sub(b).dot(dir); if (Math.abs(q - t) < 1.5) t = q; } return b.clone().addScaledVector(dir, t);
+}
+function drawSketch(say) {
+  drop(model.sketchMesh); model.sketchMesh = null; $('#v3-draw').hidden = !sketch; box.classList.toggle('sketching', !!sketch); if (!sketch) return draw(); const s = sketch, l = s.move != null ? (s.at ? model.mine[s.move].map(p => p.clone().sub(middle(model.mine[s.move])).add(s.at)) : []) : s.at ? [...s.pts, s.at] : s.pts, up = p => new THREE.Vector3(p.x, G.at(p.x, p.y) + .6, p.y), g = new THREE.Group();
+  if (l.length > 1) { const v = l.map(up); if (l.length > 2) v.push(v[0]); const m = new THREE.LineBasicMaterial({color: '#0b3f86', depthTest: false}); const q = new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), m); q.renderOrder = 9; g.add(q); }
+  for (const p of s.pts) { const d = new THREE.Mesh(new THREE.SphereGeometry(Math.max(.5, camera.position.distanceTo(controls.target) * .006), 12, 8), new THREE.MeshBasicMaterial({color: '#0b3f86', depthTest: false})); d.position.copy(up(p)); d.renderOrder = 9; g.add(d); }
+  model.group.add(model.sketchMesh = g); const n = s.pts.length;
+  $('#v3-say').textContent = say || (s.move != null ? 'Click where the middle of the building should go.' : !n ? 'Click the first corner, inside the red line. Green ground has trees.' : n < 3 ? `Click the next corner.${s.at ? ` This wall: ${s.pts[n - 1].distanceTo(s.at).toFixed(1)} m.` : ''}` : `Click the first corner again, or press Finish.${s.at ? ` This wall: ${s.pts[n - 1].distanceTo(s.at).toFixed(1)} m, ${sq(sizeOf(l))}.` : ''}`);
+  $('#v3-undo').hidden = $('#v3-finish').hidden = s.move != null; $('#v3-square').parentNode.hidden = s.move != null; $('#v3-undo').disabled = !n; $('#v3-finish').disabled = n < 3; draw();
+}
+function startSketch(move) { sketch = {pts: [], at: null, move}; if (playing) stopPlay(); model.treesMesh.visible = false; if (model.plantsMesh) model.plantsMesh.visible = false; if (innerWidth <= 860) $('#v3-build').open = false; toPlot(true); drawSketch(); renderer.shadowMap.needsUpdate = true; }
+function endSketch() { sketch = null; model.treesMesh.visible = SHOW.trees && !SUN.map; if (model.plantsMesh) model.plantsMesh.visible = true; renderer.shadowMap.needsUpdate = true; drawSketch(); }
+function finishSketch() { const w = wrongShape(sketch.pts); if (w) return drawSketch(w); DESIGN.list.push({p: geo(sketch.pts), n: 3}); endSketch(); $('#v3-build').open = true; designChanged(); toPlot(); }
+function sketchClick(e) {
+  const g = groundAt(e); if (!g) return; if (sketch.move != null) { const i = sketch.move, l = model.mine[i], m = middle(l), q = l.map(p => p.clone().sub(m).add(g)), w = wrongShape(q, i); if (w) return drawSketch(w); DESIGN.list[i].p = geo(q); endSketch(); $('#v3-build').open = true; designChanged(); return toPlot(); }
+  if (sketch.pts.length > 2) { const [x, y] = onScreen(sketch.pts[0]); if (Math.hypot(x - e.clientX, y - e.clientY) < 14) return finishSketch(); }
+  const p = squared(g); if (!inPlot(p)) return drawSketch('That corner is outside your plot.'); if (sketch.pts.length && p.distanceTo(sketch.pts.at(-1)) < .5) return; sketch.pts.push(p); sketch.at = null; drawSketch();
+}
+function designControls(c) {
+  let down = null; c.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; }); c.addEventListener('pointerup', e => { if (sketch && down && e.button === 0 && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) sketchClick(e); down = null; });
+  c.addEventListener('pointermove', e => { if (!sketch || e.buttons || e.pointerType === 'touch') return; const g = groundAt(e); if (g) { sketch.at = sketch.move != null ? g : squared(g); drawSketch(); } });
+  $('#v3-undo').onclick = () => { sketch.pts.pop(); sketch.at = null; drawSketch(); }; $('#v3-finish').onclick = finishSketch; $('#v3-cancel').onclick = () => { endSketch(); $('#v3-build').open = true; };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && sketch) endSketch(); });
+  $('#v3-design').onclick = e => {
+    const b = e.target.closest('[data-do]'); if (!b) return; const i = +b.dataset.i, d = DESIGN.list[i], a = b.dataset.do;
+    if (a === 'draw') return startSketch(); if (a === 'move') return startSketch(i); if (a === 'block') { const w = +$('#v3-w').value, q = +$('#v3-d').value; return w >= 3 && q >= 3 && w <= 200 && q <= 200 ? quickBlock(w, q) : designPanel('Give the width and depth in metres, from 3 to 200.'); }
+    if (a === 'turn') { const l = model.mine[i], m = middle(l); return tryShape(i, l.map(p => p.clone().rotateAround(m, Math.PI / 12))); }
+    if (a === 'gone') DESIGN.list.splice(i, 1); if (a === 'less') d.n = Math.max(1, d.n - 1); if (a === 'more') d.n = Math.min(60, d.n + 1); designChanged(); $(`#v3-design [data-do="${a}"][data-i="${i}"]`)?.focus({preventScroll: true});
+  };
+  $('#v3-design').onchange = e => { const t = e.target; if (t.dataset.floors != null) { DESIGN.list[+t.dataset.floors].n = Math.max(1, Math.min(60, Math.round(+t.value) || 1)); designChanged(); } if (t.id === 'v3-fh') { DESIGN.fh = Math.max(2.4, Math.min(8, +t.value || 3.2)); designChanged(); } if (t.dataset.clear != null) { DESIGN.clear = t.checked; designChanged(true); } };
+  $('#v3-build').addEventListener('toggle', e => { if (e.target.open && model.group) { designPanel(); if (plot && !sketch) toPlot(); } });
 }
 let playing = 0;
 function sunChanged(monthToo) {
   if (!model.group) return; const d = sunDay(SUN.m); SUN.h = Math.max(Math.ceil(d.rise * 6 + .5) / 6, Math.min(Math.floor(d.set * 6 - .5) / 6, SUN.h));
   $('#v3-sunon').checked = SUN.on; $('#v3-sunmap').checked = SUN.map; $('#v3-month').value = SUN.m; $('#v3-sunbody').classList.toggle('off', !SUN.on);
   if (SUN.on) { sunText(); if (monthToo) { sunSite(); if (SUN.map && model.hours?.m !== SUN.m) hoursMap(); } sunKey(); }
-  model.treesMesh.visible = SHOW.trees && !SUN.map; // the hours leave trees out, so hide them there
+  model.treesMesh.visible = SHOW.trees && !SUN.map && !sketch; // the hours leave trees out, so hide them there
   if (monthToo) paintGround(); light(); draw();
 }
 function stopPlay() { clearInterval(playing); playing = 0; $('#v3-play').textContent = 'Play the day'; }
 function sunControls() {
   $('#v3-month').innerHTML = MON.map((m, i) => `<option value="${i}">${m}</option>`).join('');
   const alone = e => { if (e.target.open && innerWidth <= 860) document.querySelectorAll('.v3-panel').forEach(q => { if (q !== e.target) q.open = false; }); };
-  $('#v3-plants').ontoggle = e => { alone(e); if (e.target.open && !PLANTS.on && !PLANTS.seen) { PLANTS.on = PLANTS.seen = true; plantsChanged(); if (model.plants?.P?.length) toPlot(); } };
-  $('#v3-planton').onchange = e => { PLANTS.on = e.target.checked; plantsChanged(); };
+  $('#v3-build').ontoggle = alone;
+  $('#v3-plants').ontoggle = e => { alone(e); if (e.target.open && !PLANTS.on && !PLANTS.seen) { PLANTS.on = PLANTS.seen = true; plantsChanged(); if (DESIGN.list.length) designPanel(); if (model.plants?.P?.length) toPlot(); } };
+  $('#v3-planton').onchange = e => { PLANTS.on = e.target.checked; plantsChanged(); if (DESIGN.list.length) designPanel(); };
   $('#v3-sun').ontoggle = e => { alone(e); if (e.target.open && !SUN.on && !SUN.seen) { SUN.on = SUN.seen = true; sunChanged(true); } };
   $('#v3-panel').ontoggle = alone;
   $('#v3-sunon').onchange = e => { SUN.on = e.target.checked; if (!SUN.on) { SUN.map = false; stopPlay(); } sunChanged(true); };
@@ -285,14 +422,14 @@ function start() {
   controls = new OrbitControls(camera, c); controls.enableDamping = true; controls.dampingFactor = .12; controls.maxPolarAngle = Math.PI * .485; controls.addEventListener('change', draw);
   c.addEventListener('keydown', e => { const s = {ArrowLeft: [.12, 0, 1], ArrowRight: [-.12, 0, 1], ArrowUp: [0, -.08, 1], ArrowDown: [0, .08, 1], '+': [0, 0, .88], '=': [0, 0, .88], '-': [0, 0, 1.14]}[e.key]; if (!s) return; e.preventDefault(); const q = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target)); q.theta -= s[0]; q.phi = Math.max(.05, Math.min(controls.maxPolarAngle, q.phi + s[1])); q.radius = Math.max(controls.minDistance, Math.min(controls.maxDistance, q.radius * s[2])); camera.position.setFromSpherical(q).add(controls.target); draw(); });
   new ResizeObserver(fit).observe(stage);
-  sunControls(); $('#v3-base').hidden = !HAS_SAT; $('#v3-base').onclick = e => { const b = e.target.closest('[data-base]')?.dataset.base; if (b) setBase(b); };
+  sunControls(); designControls(c); $('#v3-base').hidden = !HAS_SAT; $('#v3-base').onclick = e => { const b = e.target.closest('[data-base]')?.dataset.base; if (b) setBase(b); };
   $('#v3-tools').onclick = e => { const a = e.target.closest('[data-v3]')?.dataset.v3; if (a === 'home') home(); if (a === 'top') home(true); if (a === 'save') save(); };
   $('#v3-layers').onchange = e => { const k = e.target.value; SHOW[k] = e.target.checked; if (model[k + 'Mesh']) { model[k + 'Mesh'].visible = SHOW[k]; renderer.shadowMap.needsUpdate = true; } else paintGround(); draw(); };
 }
 const credit = () => 'Buildings and roads © OpenStreetMap' + (onPhoto() ? ` · Picture: ${SAT.by}` : ' · Land cover ESA WorldCover 2021');
 function picture3d() { // the view with its credits written underneath
   renderer.render(scene, camera); const c = renderer.domElement, o = document.createElement('canvas'), f = Math.max(13, Math.min(26, c.width / 85)), g = o.getContext('2d');
-  o.width = c.width; o.height = c.height + Math.round(f * 2); g.fillStyle = '#FBFAF6'; g.fillRect(0, 0, o.width, o.height); g.drawImage(c, 0, 0); g.fillStyle = '#46453E'; g.font = `${f}px sans-serif`; g.fillText(`BIO·X draft · ${SUN.on ? (SUN.map ? 'Hours of sun, ' : 'Sun at ' + clock(SUN.h) + ', ') + '21 ' + MON[SUN.m] + ' · ' : ''}${PLANTS.on && model.plants?.P?.length ? 'Suggested plants, fully grown, not reviewed · ' : ''}${credit()}`, f, c.height + f * 1.35, o.width - f * 2); return o;
+  o.width = c.width; o.height = c.height + Math.round(f * 2); g.fillStyle = '#FBFAF6'; g.fillRect(0, 0, o.width, o.height); g.drawImage(c, 0, 0); g.fillStyle = '#46453E'; g.font = `${f}px sans-serif`; g.fillText(`BIO·X draft · ${DESIGN.list.length ? 'Blue: proposed building, a sketch · ' : ''}${SUN.on ? (SUN.map ? 'Hours of sun, ' : 'Sun at ' + clock(SUN.h) + ', ') + '21 ' + MON[SUN.m] + ' · ' : ''}${PLANTS.on && model.plants?.P?.length ? 'Suggested plants, fully grown, not reviewed · ' : ''}${credit()}`, f, c.height + f * 1.35, o.width - f * 2); return o;
 }
 function save() { const a = document.createElement('a'); a.download = `BIO-X 3D ${site.lat.toFixed(4)} ${site.lon.toFixed(4)}${onPhoto() ? ' satellite' : ''}.png`; a.href = picture3d().toDataURL('image/png'); a.click(); }
 function markBase() { document.querySelectorAll('#v3-base button').forEach(b => { const on = b.dataset.base === base; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); }); }
@@ -314,9 +451,9 @@ async function build() {
   if (!renderer) start();
   [buildings] = await Promise.all([buildings || zbin('buildings', Uint16Array), loadRoads().catch(() => {})]); if (key !== built) return;
   let lost = false; if (base === 'sat') { wait(true, 'Loading the satellite picture…'); lost = !await getPhoto(); if (key !== built) return; if (lost) base = 'map'; }
-  wipe(); G = ground(radius);
-  const g = model.group = new THREE.Group(); g.add(...makeGround()); g.add(model.buildingsMesh = makeBuildings()); g.add(model.treesMesh = makeTrees()); g.add(makeMark()); scene.add(g);
-  const R = G.R, s = sun.shadow.camera; s.left = s.bottom = -R * 1.05; s.right = s.top = R * 1.05; s.near = R * .3; s.far = R * 4; s.updateProjectionMatrix(); sun.shadow.normalBias = R * .0012; sun.shadow.bias = -.0004; sunChanged(true); plantsChanged();
+  wipe(); G = ground(radius); loadDesign(); $('#v3-draw').hidden = true; box.classList.remove('sketching');
+  const g = model.group = new THREE.Group(); g.add(...makeGround()); g.add(model.buildingsMesh = makeBuildings()); model.foot0 = model.foot; placeDesign(); g.add(model.treesMesh = makeTrees()); g.add(makeMark()); scene.add(g);
+  const R = G.R, s = sun.shadow.camera; s.left = s.bottom = -R * 1.05; s.right = s.top = R * 1.05; s.near = R * .3; s.far = R * 4; s.updateProjectionMatrix(); sun.shadow.normalBias = R * .0012; sun.shadow.bias = -.0004; drawDesign(); sunChanged(true); plantsChanged(); designPanel();
   camera.near = R / 150; camera.far = R * 14; controls.minDistance = R * .12; controls.maxDistance = R * 5.5; fit(); home();
   const {n, known} = model.count;
   $('#v3-key').innerHTML = n ? `<i style="background:#e9b98a"></i>Known height: ${known.toLocaleString('en-IN')}<br><i style="background:#e4e1d8"></i>Estimated height: ${(n - known).toLocaleString('en-IN')}` : 'No buildings mapped here.';
@@ -325,7 +462,7 @@ async function build() {
   box.classList.remove('busy');
 }
 if (innerWidth <= 860) $('#v3-panel').open = false; // on a phone, start with the list folded
-export const inside = () => ({THREE, model, G, sunAt, sunDay, sunHours, rooftops, siteCells, PLANTS, camera, controls}); // for checks
+export const inside = () => ({THREE, model, G, sunAt, sunDay, sunHours, rooftops, siteCells, PLANTS, DESIGN, camera, controls, onScreen, designSums, sketch}); // for checks
 let watch = 0;
 export async function show() {
   box.hidden = false; open = true; clearInterval(watch); watch = setInterval(() => { if (!open) return; if (wanted() !== built) build().catch(fail); else if (PLANTS.on && model.plants && PLANTS.picked !== Object.values(pick).join()) plantsChanged(); }, 400);
