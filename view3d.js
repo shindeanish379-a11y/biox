@@ -7,7 +7,7 @@ const box = $('#view3d'), stage = $('#v3-stage'), note = $('#v3-note');
 // the satellite picture already shows real trees and roads, so the drawn ones start switched off there
 const SETS = {map: {buildings: true, trees: true, water: true, roads: true, links: false, reserve: true}, sat: {buildings: true, trees: false, water: true, roads: false, links: false, reserve: true}};
 let base = 'map', SHOW = SETS.map, photo = {key: '', tiles: []};
-const NAMES = {buildings: 'Buildings', trees: 'Trees', water: 'Water and streams', roads: 'Main roads', links: 'Green corridors', reserve: 'Forest reserve edge'};
+const NAMES = {buildings: 'Buildings', trees: 'Trees', water: 'Water and streams', roads: 'Roads', links: 'Green corridors', reserve: 'Forest reserve edge'};
 const KNOWN = new THREE.Color('#e9b98a'), GUESS = new THREE.Color('#e4e1d8');
 // quiet ground colours, so that trees, buildings and water stand out
 const GROUND = {10: '#b7cda9', 20: '#d8d3a6', 30: '#dadfae', 40: '#dccfb4', 50: '#d9d4c7', 60: '#d6cfc0', 80: '#a9cbe2', 90: '#b4d3cb', 95: '#a5cdb9'};
@@ -41,7 +41,7 @@ function paintGround() {
   const P = painter(x, 0, 0, size, G.half, u);
   if (sat) P.photo(photo.tiles); else P.grid(i => GROUND[D.lc10[i]] || '#d9d4c7', 1, D.fine);
   if (SHOW.water) { if (!sat) P.fill(D.water.features, f => ({mangrove: '#93c4aa', wetland: '#a8d2c4', water: '#8fbcdc'})[f.properties.kind], 1); P.each(D.streams.features, '#3f86cf', f => f.properties.km2 > 2 ? 6 : 3.5); P.each(D.rivers.features, '#3f86cf', 7); }
-  if (SHOW.roads) { P.each(D.roads.features, '#fbfaf6', f => f.properties.class === 'Highway' ? 13 : 7); P.each(D.roads.features, '#8d897c', f => f.properties.class === 'Highway' ? 5 : 2); }
+  if (SHOW.roads) { if (D.net) for (const c of [4, 3]) D.net[c].forEach(l => P.line(l, '#f6f3ea', (c === 3 ? 5.5 : 3) * Math.min(1.6, 1000 / G.R))); P.each(D.roads.features, '#fbfaf6', f => f.properties.class === 'Highway' ? 13 : 7); P.each(D.roads.features, '#8d897c', f => f.properties.class === 'Highway' ? 5 : 2); }
   if (SHOW.reserve) { const edge = D.reserves.features.filter(f => !isEsz(f)); if (sat) P.each(edge, '#12351c', 12); P.each(edge, sat ? '#a6ec6f' : '#1b7837', 6); }
   if (SHOW.links) { P.each(D.links.features, '#fff', 13); P.each(D.links.features, f => f.properties.main ? LINKS.main : LINKS.other, 8); }
   if (plot) { x.beginPath(); plot.pts.forEach((q, i) => x[i ? 'lineTo' : 'moveTo'](P.X(q[1]), P.Y(q[0]))); x.closePath(); x.fillStyle = 'rgba(165,50,28,.18)'; x.fill(); x.strokeStyle = '#A5321C'; x.lineWidth = Math.max(4, 5 * u); x.stroke(); }
@@ -144,7 +144,7 @@ async function build() {
   const key = wanted(); if (key === built || !site) return; built = key;
   wait(true); await new Promise(f => setTimeout(f, 40));
   if (!renderer) start();
-  buildings ??= await zbin('buildings', Uint16Array); if (key !== built) return;
+  [buildings] = await Promise.all([buildings || zbin('buildings', Uint16Array), loadRoads().catch(() => {})]); if (key !== built) return;
   let lost = false; if (base === 'sat') { wait(true, 'Loading the satellite picture…'); lost = !await getPhoto(); if (key !== built) return; if (lost) base = 'map'; }
   wipe(); G = ground(radius);
   const g = model.group = new THREE.Group(); g.add(...makeGround()); g.add(model.buildingsMesh = makeBuildings()); g.add(model.treesMesh = makeTrees()); g.add(makeMark()); scene.add(g);

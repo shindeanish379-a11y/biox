@@ -142,17 +142,48 @@ async function loadSatellite() {
 const hex = v => '#' + v.toString(16).padStart(2, '0').repeat(3);
 const isEsz = f => f.properties.category === 'Eco-sensitive zone';
 const WATER = {mangrove: '#1f9e74', wetland: '#7cc9b0', water: '#3f86cf'};
+/* ---------- road network and watershed names ---------- */
+const NET = [null, ['Highway', '#A5321C'], ['Main road', '#46453E'], ['Street', '#8a8272'], ['Service lane', '#b3ab9a']];
+let netLoad = null;
+// every road and street, read only when it is needed. D.net[class] = lines of [longitude, latitude]
+const loadRoads = () => netLoad ??= zbin('roadnet', Uint16Array).then(b => {
+  const n = [[], [], [], [], []];
+  for (let i = 0; i < b.length;) { const c = b[i], m = b[i + 1], l = []; i += 2; for (let j = 0; j < m; j++, i += 2) l.push([72.76 + b[i] * 5e-6, 19.1 + b[i + 1] * 5e-6]); n[c].push(l); }
+  D.net = n;
+}).catch(e => { netLoad = null; throw e; });
+const netGeo = () => D.net ? {features: [1, 2, 3, 4].flatMap(c => D.net[c].map(l => ({type: 'Feature', properties: {class: NET[c][0]}, geometry: {type: 'LineString', coordinates: l}})))} : D.roads;
+function roadLayer() {
+  const g = L.layerGroup(), kids = [];
+  const size = () => { const z = map.getZoom(), k = Math.max(.5, (z - 9) / 5); kids.forEach(([c, l]) => { const see = c < 3 || z >= (c === 3 ? 13 : 15); if (see) { if (!g.hasLayer(l)) g.addLayer(l); l.setStyle({weight: [0, 4.5, 2.6, 1.3, .9][c] * k}); } else g.removeLayer(l); }); };
+  loadRoads().then(() => { for (const c of [4, 3, 2, 1]) kids.push([c, L.polyline(D.net[c].map(l => l.map(q => [q[1], q[0]])), {color: NET[c][1], interactive: false, smoothFactor: 1.5})]); size(); g.on('add', size); map.on('zoomend', () => map.hasLayer(g) && size()); })
+    .catch(() => { $('#msg').textContent = 'The road network could not be loaded. Switch it off and on to try again.'; delete live['Road network']; });
+  return g;
+}
+// the roomiest place for a name inside an area, within the part of the map in view
+function roomIn(g, v) {
+  const r = parts(g).flatMap(p => p.coordinates[0]), w = Math.max(v.w, Math.min(...r.map(q => q[0]))), e = Math.min(v.e, Math.max(...r.map(q => q[0]))), s = Math.max(v.s, Math.min(...r.map(q => q[1]))), n = Math.min(v.n, Math.max(...r.map(q => q[1])));
+  let best = null; if (w >= e || s >= n) return null;
+  for (let i = 1; i < 16; i++) for (let j = 1; j < 16; j++) { const lat = s + (n - s) * i / 16, lon = w + (e - w) * j / 16, k = kx(lat); if (!inRing(lat, lon, r)) continue; const d = Math.min(segDist(lat, lon, r), (lon - v.w) * k, (v.e - lon) * k, (lat - v.s) * KY, (v.n - lat) * KY); if (!best || d > best.d) best = {lat, lon, d}; }
+  return best;
+}
+const mainRivers = () => D.rivers.features.filter(f => D.watersheds.features.some(w => w.properties.name === f.properties.name));
+function watershedLayer() {
+  const names = L.layerGroup(), g = L.layerGroup([L.geoJSON(D.watersheds, {interactive: false, style: {color: '#6a0dad', weight: 2.5, fillColor: '#6a0dad', fillOpacity: .05}}), L.geoJSON({type: 'FeatureCollection', features: mainRivers()}, {interactive: false, style: {color: '#0b5cad', weight: 3.5}}), names]);
+  const place = () => { if (!map.hasLayer(g)) return; names.clearLayers(); const b = map.getBounds(), v = {w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth()}; for (const f of D.watersheds.features) { const p = roomIn(f.geometry, v); if (p) names.addLayer(L.tooltip({permanent: true, direction: 'center', className: 'ws-name', interactive: false}).setLatLng([p.lat, p.lon]).setContent(`<b>${esc(f.properties.name)}</b>${map.getZoom() < 13 ? '' : `<br>watershed, ${Math.round(f.properties.km2)} sq km`}`)); } };
+  g.on('add', () => setTimeout(place)); map.on('moveend', place); return g;
+}
 const LAYERS = [
   ['Background', 'Satellite view', '#4d6b57', () => L.tileLayer(SAT.url, {maxNativeZoom: SAT.z, maxZoom: 19, zIndex: 2, attribution: 'Satellite: ' + esc(SAT.by)}), () => [['#4d6b57', 'About 0.5 m detail, dates vary']]],
   ['Terrain', 'Slope', '#b5202a', () => picture(i => D.landcover[i] === 80 ? null : SL.find(s => D.slope[i] < s[0])[2], .65), () => SL.map(s => [s[2], s[1]])],
   ['Terrain', 'Aspect', '#8e5ea2', () => picture(i => D.aspect[i] > 8 ? null : AS[D.aspect[i]][1], .65), () => AS.map(a => [a[1], a[0]])],
   ['Terrain', 'Hill shading', '#8a8a8a', () => picture(i => hex(D.hillshade[i]), .5)],
-  ['Water', 'River watersheds', '#6a0dad', () => L.geoJSON(D.watersheds, {interactive: false, style: {color: '#6a0dad', weight: 2.5, fill: false}})],
+  ['Water', 'River watersheds', '#6a0dad', watershedLayer, () => [['#6a0dad', 'Watershed edge'], ['#0b5cad', 'Its main river, where mapped']]],
   ['Water', 'Streams, calculated', '#0b5cad', () => L.geoJSON(D.streams, {interactive: false, style: f => ({color: '#0b5cad', weight: f.properties.km2 > 10 ? 4 : f.properties.km2 > 2 ? 2.5 : 1.2})})],
   ['Water', 'Mangroves and wetlands', '#1f9e74', () => L.geoJSON(D.water, {interactive: false, style: f => ({stroke: false, fillOpacity: .65, fillColor: WATER[f.properties.kind]})}), () => [[WATER.mangrove, 'Mangroves'], [WATER.wetland, 'Other wetlands'], [WATER.water, 'Water']]],
   ['Ecology', 'Land cover', '#2f7d3b', () => picture(i => (LC[D.lc10[i]] || [])[1], .65, D.fine), () => Object.values(LC).map(a => [a[1], a[0]])],
   ['Ecology', 'Green corridors', '#c2410c', () => L.layerGroup([picture(patchColour, .6), L.geoJSON(D.links, {interactive: false, style: {color: '#fff', weight: 6, opacity: .8}}), L.geoJSON(D.links, {interactive: false, style: f => ({color: f.properties.main ? LINKS.main : LINKS.other, weight: f.properties.main ? 4 : 3})})]), () => [[PATCH.big, 'Green patch, 5 hectares or more'], [PATCH.small, 'Small green patch'], [LINKS.main, 'Main link, draft'], [LINKS.other, 'Other link, draft']]],
   ['Ecology', 'Forest reserves*', '#1e6b36', () => L.geoJSON(D.reserves, {interactive: false, style: f => ({color: isEsz(f) ? '#c77d0a' : '#1e6b36', weight: 2, dashArray: isEsz(f) ? '6 5' : null, fillOpacity: isEsz(f) ? .05 : .2})}), () => [['#1e6b36', 'National park or sanctuary'], ['#c77d0a', 'Eco-sensitive zone'], ['transparent', '* not official boundaries']]],
+  ['City', 'Road network', '#46453E', roadLayer, () => [...NET.slice(1, 3).map(q => [q[1], q[0]]), [NET[3][1], 'Street, when zoomed in'], [NET[4][1], 'Service lane, zoomed in more']]],
 ];
 if (!HAS_SAT) LAYERS.splice(LAYERS.findIndex(q => q[1] === 'Satellite view'), 1);
 const live = {};
@@ -997,6 +1028,7 @@ function painter(x, ox, oy, size, half, u) {
     line(l, c, w, dash) { x.beginPath(); P.path(l); x.strokeStyle = c; x.lineWidth = w * u; x.setLineDash((dash || []).map(v => v * u)); x.stroke(); },
     each(fs, c, w, dash) { fs.forEach(f => parts(f.geometry).forEach(q => (q.type === 'Polygon' ? q.coordinates : q.type === 'LineString' ? [q.coordinates] : []).forEach(l => P.line(l, typeof c === 'function' ? c(f) : c, typeof w === 'function' ? w(f) : w, dash)))); },
     fill(fs, c, alpha) { x.globalAlpha = alpha; fs.forEach(f => parts(f.geometry).forEach(q => { if (q.type !== 'Polygon') return; x.beginPath(); q.coordinates.forEach(P.path); x.fillStyle = typeof c === 'function' ? c(f) : c; x.fill('evenodd'); })); x.globalAlpha = 1; },
+    label(t, lat, lon) { x.setLineDash([]); x.font = `bold ${30 * u}px sans-serif`; x.textAlign = 'center'; const w = x.measureText(t).width / 2 + 8 * u, cx = Math.max(ox + w, Math.min(ox + size - w, X(lon))); x.lineWidth = 8 * u; x.lineJoin = 'round'; x.strokeStyle = '#fff'; x.strokeText(t, cx, Y(lat)); x.fillStyle = '#4b0a7a'; x.fillText(t, cx, Y(lat)); x.textAlign = 'left'; },
     dot(lat, lon, r, c) { x.beginPath(); x.arc(X(lon), Y(lat), r * u, 0, 7); x.fillStyle = c; x.fill(); x.lineWidth = 1.5 * u; x.setLineDash([]); x.strokeStyle = '#fff'; x.stroke(); },
     roads(c = '#6b675d') { P.each(D.roads.features, c, f => f.properties.class === 'Highway' ? 6 : 2.5); },
     circle(c = '#0E0E0C') { x.beginPath(); x.arc(ox + size / 2, oy + size / 2, radius * k, 0, 7); x.setLineDash([12 * u, 9 * u]); x.strokeStyle = c; x.lineWidth = 3 * u; x.stroke(); },
@@ -1081,7 +1113,7 @@ const SHEETS = [
   {id: 'links', n: 'Green corridors, draft', src: 'Calculated from ESA WorldCover 2021, with bird crossing rates from Shimazaki et al. 2016', vec: () => D.links, paint: P => { P.grid(patchColour, .75); P.each(D.links.features, '#fff', 11); P.each(D.links.features, f => f.properties.main ? LINKS.main : LINKS.other, 7); }, key: () => [[PATCH.big, 'Green patch, 5 hectares or more'], [PATCH.small, 'Small green patch'], [LINKS.main, 'Main link'], [LINKS.other, 'Other link']]},
   {id: 'water', n: 'Water bodies and mangroves', src: OSM, vec: () => D.water, paint: P => { P.fill(D.water.features, f => WATER[f.properties.kind], .85); P.each(D.water.features, f => WATER[f.properties.kind], 4); }, key: () => [[WATER.water, 'Water'], [WATER.mangrove, 'Mangroves'], [WATER.wetland, 'Other wetlands']]},
   {id: 'streams', n: 'Streams and rivers', src: 'Streams calculated from ' + DEM + '; rivers ' + OSM, vec: () => ({features: [...D.streams.features.map(f => ({...f, properties: {...f.properties, layer: 'calculated stream'}})), ...D.rivers.features.map(f => ({...f, properties: {...f.properties, layer: 'mapped river'}}))]}), paint: P => { P.each(D.streams.features, '#5b9bd5', f => f.properties.km2 > 2 ? 5 : 3); P.each(D.rivers.features, '#0b3f7d', 7); }, key: () => [['#5b9bd5', 'Stream, calculated'], ['#0b3f7d', 'River, mapped']]},
-  {id: 'watershed', n: 'River watersheds', src: 'Calculated from ' + DEM, vec: () => D.watersheds, paint: P => { P.each(D.streams.features, '#5b9bd5', 2.5); P.each(D.watersheds.features, '#6a0dad', 7); }, key: () => [['#6a0dad', 'Watershed edge'], ['#5b9bd5', 'Stream']]},
+  {id: 'watershed', n: 'River watersheds', src: 'Calculated from ' + DEM, vec: () => D.watersheds, paint: P => { P.each(D.streams.features, '#5b9bd5', 2.5); P.each(mainRivers(), '#0b5cad', 7); P.each(D.watersheds.features, '#6a0dad', 7); const h = VIEW(), a = h / kx(site.lat), b = h / KY; D.watersheds.features.forEach(f => { const p = roomIn(f.geometry, {w: site.lon - a, e: site.lon + a, s: site.lat - b, n: site.lat + b}); if (p && p.d > h * .06) P.label(f.properties.name, p.lat, p.lon); }); }, key: () => [['#6a0dad', 'Watershed edge'], ['#0b5cad', 'Main river'], ['#5b9bd5', 'Stream']]},
   {id: 'height', n: 'Height', src: DEM + ', drawn smooth', grid: 'height', about: 'metres above sea level', paint: (P, n) => {
     const q = heightSteps(), {h, light} = relief(n, VIEW()), band = RAMP.map(num), t = n > 1000 ? 2 : 1;
     P.pixels(i => { const c = band[Math.max(0, Math.min(4, Math.floor((h[i] - q.lo) / q.s)))], k = .72 + .4 * light[i], f = v => Math.min(255, v * k) | 0; return f(c >> 16) << 16 | f(c >> 8 & 255) << 8 | f(c & 255); }, 1);
@@ -1091,7 +1123,7 @@ const SHEETS = [
   {id: 'aspect', n: 'Aspect', src: 'Calculated from ' + DEM + ', drawn smooth', grid: 'aspect', about: AS.map((a, i) => i + '=' + a[0]).join(', '), paint: (P, n) => { const f = relief(n, VIEW()).face, w = wet(n, VIEW()), c = AS.map(a => num(a[1])); P.pixels(i => w[i] ? -1 : c[f[i]], .8); }, key: () => AS.map(a => [a[1], a[0]])},
   {id: 'hill', n: 'Hill shading', src: 'Calculated from ' + DEM + ', drawn smooth', grid: 'hillshade', about: 'shade value 0 to 255', paint: P => P.shade(1), key: () => []},
   {id: 'reserve', n: 'Forest reserves', src: OSM + '. Not an official boundary', vec: () => D.reserves, paint: P => { const r = D.reserves.features; P.fill(r.filter(f => !isEsz(f)), '#1e6b36', .3); P.each(r.filter(f => !isEsz(f)), '#1e6b36', 5); P.each(r.filter(isEsz), '#c77d0a', 5, [14, 10]); }, key: () => [['#1e6b36', 'National park or sanctuary'], ['#c77d0a', 'Eco-sensitive zone']]},
-  {id: 'roads', n: 'Main roads', src: OSM, vec: () => D.roads, paint: P => P.each(D.roads.features, f => f.properties.class === 'Highway' ? '#A5321C' : '#46453E', f => f.properties.class === 'Highway' ? 7 : 3.5), key: () => [['#A5321C', 'Highway'], ['#46453E', 'Main road']]},
+  {id: 'roads', n: 'Road network', src: OSM, vec: netGeo, paint: P => { if (D.net) for (const c of [4, 3]) D.net[c].forEach(l => P.line(l, NET[c][1], c === 3 ? 2.2 : 1.3)); P.each(D.roads.features, f => f.properties.class === 'Highway' ? '#A5321C' : '#46453E', f => f.properties.class === 'Highway' ? 7 : 4); }, key: () => NET.slice(1).map(q => [q[1], q[0]])},
   {id: 'records', n: 'Species records', src: 'GBIF. Threatened species are left out', paint: P => { for (const r of D.records) { const s = D.species[r[0]], g = s.g; P.dot(r[2], r[1], 7, g === 'Plants' ? '#1b7837' : g === 'Insects' ? '#7b3294' : '#b35806'); } }, key: () => [['#1b7837', 'Plant'], ['#7b3294', 'Insect'], ['#b35806', 'Other animal']]},
 ];
 const chosen = new Set(HAS_SAT ? ['sat', 'land', 'links', 'height'] : ['land', 'links', 'height']);
@@ -1362,7 +1394,7 @@ async function openReport() {
   wait('Waiting for bird records, up to a minute.');
   while (birds.state === 'load' && !stale()) await new Promise(f => setTimeout(f, 300));
   if (stale()) return;
-  wait('Getting species photos and the satellite picture.'); await loadSatellite(); if (stale()) return; sheetCache = new Map();
+  wait('Getting species photos and the satellite picture.'); await Promise.all([loadSatellite(), loadRoads().catch(() => {})]); if (stale()) return; sheetCache = new Map();
   const R = reportData(); drawReport();
   await getPhotos([...birds.list.slice(0, 40), ...R.native, ...found.Insects.slice(0, 20), ...found.Animals.slice(0, 15), ...R.used, ...R.exp.bird.slice(0, 12), ...R.exp.plants.slice(0, 12)].map(x => x.s));
   if (stale()) return;
@@ -1479,7 +1511,7 @@ document.querySelectorAll('.view-toggle .view-btn').forEach(b => b.onclick = asy
   if (to3d && !site) { $('#view-toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#view-toast').classList.remove('show'), 3200); return; }
   document.querySelectorAll('.view-toggle .view-btn').forEach(q => { q.classList.toggle('active', q === b); q.setAttribute('aria-pressed', q === b); });
   $('.map-wrap').classList.toggle('in-3d', to3d);
-  if (to3d) { $('#view3d').hidden = false; $('#view3d').classList.add('busy'); view3d ??= await import('./view3d.js?v=3.1.2'); if ($('.map-wrap').classList.contains('in-3d')) view3d.show(); }
+  if (to3d) { $('#view3d').hidden = false; $('#view3d').classList.add('busy'); view3d ??= await import('./view3d.js?v=3.2.1'); if ($('.map-wrap').classList.contains('in-3d')) view3d.show(); }
   else { view3d?.hide(); $('#view3d').hidden = true; map.invalidateSize(); }
 });
 document.querySelectorAll('[data-nav]').forEach(a => a.onclick = e => {
