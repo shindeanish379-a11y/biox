@@ -1,5 +1,5 @@
 'use strict';
-/* BIO·X cover: a Clifford attractor whose three colours are weighted by the real
+/* BIO·X cover: a Clifford attractor whose four greens are weighted by the real
    species counts of the pilot area (plants, birds, insects and other animals),
    drifted by the current wind over Borivali (Open-Meteo), and reshaped by the cursor. */
 (function () {
@@ -29,7 +29,7 @@
       lerp(v, lerp(u, grad(perm[AA + 1], x, y, z - 1), grad(perm[BA + 1], x - 1, y, z - 1)), lerp(u, grad(perm[AB + 1], x, y - 1, z - 1), grad(perm[BB + 1], x - 1, y - 1, z - 1))));
   }
 
-  const COL = {plants: [58, 128, 88], birds: [217, 168, 87], insects: [123, 50, 148], animals: [91, 155, 199]};
+  const COL = {plants: [27, 94, 56], birds: [122, 160, 62], insects: [58, 140, 88], animals: [16, 116, 104]}; // four greens
   function build() {
     walkers = [];
     const keys = Object.keys(COL), total = keys.reduce((a, k) => a + counts[k], 0) || 1, n = W < 700 ? 1700 : 3200;
