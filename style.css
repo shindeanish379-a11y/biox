@@ -301,3 +301,7 @@ ul { padding-left: 0; list-style: none; }
 .v3-bars { display: flex; align-items: flex-end; gap: 3px; } .v3-bars span { flex: 1; text-align: center; font-size: 10px; } .v3-bars i { display: block; background: #d8c48a; border-radius: 2px 2px 0 0; } .v3-bars i.now { background: #A5321C; }
 #v3-sunkey span { display: inline-block; margin-right: 9px; white-space: nowrap; font-size: 12px; } #v3-sunkey i { display: inline-block; width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; border: 1px solid #8d897c; }
 @media (max-width: 860px) { #v3-sun { top: 96px; z-index: 3; max-height: calc(100% - 110px); } }
+
+#v3-plants { top: 96px; bottom: auto; max-height: calc(100% - 400px); min-height: 0; overflow: auto; } #v3-plants[open] { width: 262px; min-height: 130px; } #v3-plants p { margin: 6px 0; }
+#v3-plantlist ul { list-style: none; margin: 0; padding: 0; } #v3-plantlist li button { text-align: left; width: 100%; padding: 5px 4px; border-top: 1px solid var(--line-soft); font-size: 12.5px; line-height: 1.35; } #v3-plantlist li button:hover { background: #EDEAE0; } #v3-plantlist li i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+@media (max-width: 860px) { #v3-plants { top: 134px; z-index: 3; max-height: calc(100% - 145px); } #v3-panel[open] { z-index: 4; } }

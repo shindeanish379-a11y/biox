@@ -99,7 +99,7 @@ function makeMark() {
     pts.forEach(([x, z], i) => { const y = G.at(x, z); v.push(x, y, z, x, y + h, z); if (i) q.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2, i * 2 - 1, i * 2 + 1); });
     const e = new THREE.BufferGeometry(); e.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); e.setIndex(q); g.add(new THREE.Mesh(e, new THREE.MeshBasicMaterial({color: '#A5321C', side: THREE.DoubleSide, transparent: true, opacity: .55})));
     // a line that stays visible through trees and buildings
-    const top = pts.map(([x, z]) => new THREE.Vector3(x, G.at(x, z) + h, z)), tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(top, false, 'catmullrom', 0), top.length * 2, G.R * .0028, 6), new THREE.MeshBasicMaterial({color: '#A5321C', depthTest: false, transparent: true})); tube.renderOrder = 5; g.add(tube);
+    const top = pts.map(([x, z]) => new THREE.Vector3(x, G.at(x, z) + h, z)), tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(top, false, 'catmullrom', 0), top.length * 2, Math.min(G.R * .0028, Math.max(.4, Math.sqrt(plot.m2) * .008)), 6), new THREE.MeshBasicMaterial({color: '#A5321C', depthTest: false, transparent: true})); tube.renderOrder = 5; g.add(tube);
   } else { const h = G.R * .11, y = G.at(0, 0), pole = new THREE.Mesh(new THREE.CylinderGeometry(G.R * .0022, G.R * .0022, h, 6), red), ball = new THREE.Mesh(new THREE.SphereGeometry(G.R * .013, 20, 14), red); pole.position.y = y + h / 2; ball.position.y = y + h; g.add(pole, ball); }
   return g;
 }
@@ -168,7 +168,86 @@ function sunSite() { // the answer for the plot, for every month
     <p class="soft">Least in ${MON[lo]}, ${f(y[lo])} hours. Trees and clouds are not counted, so June to September will be lower. Building heights are mostly estimates.</p>`;
 }
 function sunKey() { $('#v3-sunkey').innerHTML = SUN.map ? HOURS.map(b => `<span><i style="background:${b[1]}"></i>${b[2]}</span>`).join('') + `<p class="soft">Hours of direct sun on 21 ${MON[SUN.m]}, within about ${Math.round(model.hours.half / 10) * 10} m. Drawn trees are hidden, because they are not counted.</p>` : ''; }
-let sunTimer = 0, playing = 0;
+/* ---------- suggested native plants on the plot ---------- */
+const PLANTS = {on: false, seed: 3}, TINT = ['#1f6f4a', '#d98a2b', '#8fbf3f', '#b0497a', '#3f8fa8', '#e2c23c', '#7a5bb0', '#c9563c'];
+const grown = t => t.h.length > 1 ? (t.h[0] + t.h[1]) / 2 : t.h[0]; // the middle of the recorded range
+const crownOf = (h, form) => form === 'Herb' ? Math.max(.5, h * .8) : form === 'Shrub' ? Math.max(.8, h * .9) : Math.max(2.5, Math.min(14, h * .6)); // width in metres, our estimate
+// why nothing can be placed, or nothing
+function noPlanting(c) {
+  if (!plot) return 'Draw your plot boundary first. The plants are placed inside it.';
+  if (c.res.d === 0) return 'This plot is in or touches a protected area. Do not plant here without the Forest Department.';
+  if (c.lc === 80) return 'This plot is mostly on water.';
+  return '';
+}
+// the best few plants from the app's own list that have a recorded height and light need
+function choosePlants(c) {
+  const E = renderExpected.E ??= expected(c), used = new Set(), all = planting(c, 99).filter(([p]) => !p.startsWith('Creek')).flatMap(([, l]) => l).filter(x => { const t = D.traits[x.n]; if (used.has(x.n) || !x.s || x.s.o !== 'Native to India' || !t?.h || !t.s || /children/.test(t.x || '') || !['Tree', 'Small tree', 'Shrub', 'Herb'].includes(x.form)) return false; used.add(x.n); return true; });
+  const score = x => E.eaters(x.n).length + (x.s.s || []).length + (beeInfo(x.s)?.b.length || 0), best = (f, n) => all.filter(x => x.form === f).sort((a, b) => score(b) - score(a)).slice(0, n);
+  return [...best('Tree', 3), ...best('Small tree', 2), ...best('Shrub', 2), ...best('Herb', 1)].map((x, i) => { const t = D.traits[x.n], h = grown(t); return {s: x.s, n: x.n, form: x.form, t, h, w: crownOf(h, x.form), tint: TINT[i], feeds: score(x), put: []}; });
+}
+function layPlants() {
+  const c = renderExpected.c, why = noPlanting(c); if (why) return {why};
+  const kinds = choosePlants(c); if (!kinds.length) return {why: 'No listed plant with a known height and light need suits this ground' + (Object.values(pick).some(Boolean) ? ' and your filters.' : '.')};
+  const q = rooftops(), {s, n, reach} = q, k = kx(site.lat), rnd = seeded(PLANTS.seed * 7919), ring = plot.ring, P = [], box = {x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9};
+  for (const [lon, lat] of ring) { const x = X(lon), z = Z(lat); box.x0 = Math.min(box.x0, x); box.x1 = Math.max(box.x1, x); box.z0 = Math.min(box.z0, z); box.z1 = Math.max(box.z1, z); }
+  const touch = l => { let a = 1e9, b = -1e9, d = 1e9, e = -1e9; for (const [lon, lat] of l) { const x = X(lon), z = Z(lat); a = Math.min(a, x); b = Math.max(b, x); d = Math.min(d, z); e = Math.max(e, z); } return b > box.x0 - 15 && a < box.x1 + 15 && e > box.z0 - 15 && d < box.z1 + 15; };
+  const roads = D.net ? [0, 8, 6, 4, 3].flatMap((w, i) => D.net[i].filter(touch).map(l => [l, w])) : [], brooks = [...D.streams.features, ...D.rivers.features].flatMap(f => parts(f.geometry)).filter(g => g.type === 'LineString' && touch(g.coordinates)).map(g => g.coordinates);
+  const ponds = D.water.features.filter(f => parts(f.geometry).some(g => g.type === 'Polygon' && touch(g.coordinates[0])));
+  const open = []; let trees = 0, all = 0;
+  for (let r = 0; r < n; r++) for (let cc = 0; cc < n; cc++) {
+    const x = (cc + .5) * s - reach, z = (r + .5) * s - reach; if (x < box.x0 || x > box.x1 || z < box.z0 || z > box.z1) continue;
+    const lat = site.lat - z / KY, lon = site.lon + x / k; if (!inRing(lat, lon, ring)) continue; all++;
+    const lc = coverAt(lat, lon); if (lc === 10 || lc === 95) { trees++; continue; } if (lc === 80 || lc === 90 || q.built[r * n + cc]) continue;
+    if (roads.some(([l, w]) => segDist(lat, lon, l) < w) || brooks.some(l => segDist(lat, lon, l) < 5) || ponds.some(f => dist(lat, lon, f.geometry) < 2)) continue;
+    open.push({at: r * n + cc, x, z, edge: segDist(lat, lon, ring)});
+  }
+  const area = open.length * s * s, share = trees / (all || 1); if (area < 30) return {why: share > .5 ? `Trees already cover about ${Math.round(share * 100)}% of this plot. Keep them. There is no open ground to fill.` : 'There is no open ground left in this plot after buildings, trees, roads and streams.', share};
+  for (let i = open.length - 1; i > 0; i--) { const j = rnd() * (i + 1) | 0; [open[i], open[j]] = [open[j], open[i]]; }
+  const spots = open.slice(0, 5000), months = [11, 2, 5].map(m => sunHours(m, spots.map(o => o.at))); spots.forEach((o, i) => { o.sun = (months[0][i] + months[1][i] + months[2][i]) / 3; });
+  const clear = (o, d) => { const c0 = o.at % n, r0 = o.at / n | 0, e = Math.ceil(d / s); for (let a = -e; a <= e; a++) for (let b = -e; b <= e; b++) if (Math.hypot(a, b) * s <= d && q.built[(r0 + a) * n + c0 + b]) return false; return true; };
+  // the share of open ground each layer may cover, tallest first. The rest stays open
+  for (const [form, part, most] of [['Tree', .28, 150], ['Small tree', .12, 150], ['Shrub', .08, 250], ['Herb', .03, 100]]) {
+    const l = kinds.filter(x => x.form === form); if (!l.length) continue; let left = area * part, turn = 0, count = 0;
+    for (const o of spots) {
+      if (left <= 0 || count >= most) break; if (o.used) continue;
+      for (let i = 0; i < l.length; i++) {
+        const x = l[(turn + i) % l.length], w = x.w * (.88 + rnd() * .24), r = w / 2, over = P.filter(p => p.r > 1.5 && Math.hypot(p.x - o.x, p.z - o.z) < p.r), shade = over.length > 0, need = x.t.s;
+        if (need === 'S' ? shade || o.sun < 6 : need === 'P' ? !shade && o.sun >= 6 : shade ? false : o.sun < 3) continue;
+        if (o.edge < Math.min(r, 4) || !clear(o, r + (form !== 'Tree' ? .5 : x.h >= 20 ? 6 : 2))) continue;
+        if (P.some(p => { const d = Math.hypot(p.x - o.x, p.z - o.z); return need === 'P' && p.r > 1.5 ? d < 1 : d < (p.r + r) * .95; })) continue;
+        const p = {x: o.x, z: o.z, r, h: x.h * (.92 + rnd() * .16), kind: x, sun: o.sun, shade}; P.push(p); x.put.push(p); o.used = true; left -= Math.PI * r * r; count++; turn++; break;
+      }
+    }
+  }
+  return {kinds: kinds.filter(x => x.put.length), P, area, share};
+}
+function drawPlants() {
+  const old = model.plantsMesh; if (old) { old.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); o.isInstancedMesh && o.dispose(); }); model.group.remove(old); model.plantsMesh = null; }
+  if (!PLANTS.on) return; const {P} = model.plants = layPlants(); if (!P?.length) return;
+  const g = new THREE.Group(), o = new THREE.Object3D(), crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshLambertMaterial(), P.length), trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.7, 1, 1, 7), new THREE.MeshLambertMaterial({color: '#6b5640'}), P.length);
+  P.forEach((p, i) => {
+    const y = G.at(p.x, p.z), low = ['Shrub', 'Herb'].includes(p.kind.form), bare = low ? .05 : .3, t = low ? .04 : Math.max(.1, p.h * .014);
+    o.rotation.set(0, i, 0); o.position.set(p.x, y + p.h * (1 + bare) / 2, p.z); o.scale.set(p.r, p.h * (1 - bare) / 2, p.r); o.updateMatrix(); crown.setMatrixAt(i, o.matrix); crown.setColorAt(i, new THREE.Color(p.kind.tint));
+    o.position.y = y + p.h * bare * .6; o.scale.set(t, p.h * bare * 1.4, t); o.updateMatrix(); trunk.setMatrixAt(i, o.matrix); });
+  crown.castShadow = crown.receiveShadow = trunk.castShadow = true; g.add(crown, trunk); model.group.add(model.plantsMesh = g);
+}
+function plantsChanged() {
+  if (!model.group) return; $('#v3-planton').checked = PLANTS.on; drawPlants(); renderer.shadowMap.needsUpdate = true; draw(); const el = $('#v3-plantlist'); if (!PLANTS.on) { el.innerHTML = ''; return; }
+  PLANTS.picked = Object.values(pick).join(); // the filters of the plant list count here too
+  const {why, kinds, area, share, P} = model.plants; if (why || !P.length) { el.innerHTML = `<p>${why || 'No listed plant fits the open ground here with safe spacing.'}</p>`; return; }
+  const m = v => v < 3 ? +v.toFixed(1) : Math.round(v);
+  el.innerHTML = `<p class="soft">Draft layout on about ${Math.round(area).toLocaleString('en-IN')} sq m of open ground.${share > .1 ? ` Trees already cover about ${Math.round(share * 100)}% of the plot and are kept.` : ''}</p>
+    <ul>${kinds.map(x => `<li><button data-plant="${esc(x.n)}"><i style="background:${x.tint}"></i><b>${esc(nice(x.s))}</b> × ${x.put.length}<br><span class="soft">${x.form}, about ${m(x.h)} m · ${LIGHT[x.t.s]}${x.feeds ? ` · feeds ${x.feeds} kinds of animal` : ''}</span>${x.t.x ? `<br><span class="soft o2">Caution: ${esc(x.t.x)}</span>` : ''}</button></li>`).join('')}</ul>
+    <div class="v3-line"><button id="v3-shuffle">Another layout</button><button id="v3-closer">Go to plot</button></div>
+    <p class="soft">Shown fully grown, at the middle of the recorded height range. Crown widths are our estimate. Colours only tell the plants apart. A botanist must review the plants, and the layout ignores pipes, cables and soil depth.</p>`;
+  el.querySelectorAll('[data-plant]').forEach(b => b.onclick = () => openCard(D.byName.get(b.dataset.plant), null));
+  $('#v3-shuffle').onclick = () => { PLANTS.seed++; plantsChanged(); $('#v3-shuffle').focus({preventScroll: true}); }; $('#v3-closer').onclick = toPlot;
+}
+function toPlot() { // stand close to the plot
+  const reach = Math.max(25, ...plot.pts.map(q => metres(site.lat, site.lon, q[0], q[1]))), y = G.at(0, 0), wide = Math.max(1, 1.45 / camera.aspect);
+  controls.minDistance = Math.min(controls.minDistance, reach * .6); controls.target.set(0, y, 0); camera.position.set(reach * 1.3 * wide, y + reach * 1.9 * wide, reach * 2.7 * wide); controls.update(); draw();
+}
+let playing = 0;
 function sunChanged(monthToo) {
   if (!model.group) return; const d = sunDay(SUN.m); SUN.h = Math.max(Math.ceil(d.rise * 6 + .5) / 6, Math.min(Math.floor(d.set * 6 - .5) / 6, SUN.h));
   $('#v3-sunon').checked = SUN.on; $('#v3-sunmap').checked = SUN.map; $('#v3-month').value = SUN.m; $('#v3-sunbody').classList.toggle('off', !SUN.on);
@@ -179,8 +258,11 @@ function sunChanged(monthToo) {
 function stopPlay() { clearInterval(playing); playing = 0; $('#v3-play').textContent = 'Play the day'; }
 function sunControls() {
   $('#v3-month').innerHTML = MON.map((m, i) => `<option value="${i}">${m}</option>`).join('');
-  $('#v3-sun').ontoggle = e => { if (e.target.open && innerWidth <= 860) $('#v3-panel').open = false; if (e.target.open && !SUN.on && !SUN.seen) { SUN.on = SUN.seen = true; sunChanged(true); } };
-  $('#v3-panel').ontoggle = e => { if (e.target.open && innerWidth <= 860) $('#v3-sun').open = false; };
+  const alone = e => { if (e.target.open && innerWidth <= 860) document.querySelectorAll('.v3-panel').forEach(q => { if (q !== e.target) q.open = false; }); };
+  $('#v3-plants').ontoggle = e => { alone(e); if (e.target.open && !PLANTS.on && !PLANTS.seen) { PLANTS.on = PLANTS.seen = true; plantsChanged(); if (model.plants?.P?.length) toPlot(); } };
+  $('#v3-planton').onchange = e => { PLANTS.on = e.target.checked; plantsChanged(); };
+  $('#v3-sun').ontoggle = e => { alone(e); if (e.target.open && !SUN.on && !SUN.seen) { SUN.on = SUN.seen = true; sunChanged(true); } };
+  $('#v3-panel').ontoggle = alone;
   $('#v3-sunon').onchange = e => { SUN.on = e.target.checked; if (!SUN.on) { SUN.map = false; stopPlay(); } sunChanged(true); };
   $('#v3-sunmap').onchange = e => { SUN.map = e.target.checked; if (SUN.map) stopPlay(); sunChanged(true); };
   $('#v3-month').onchange = e => { SUN.m = +e.target.value; sunChanged(true); };
@@ -210,7 +292,7 @@ function start() {
 const credit = () => 'Buildings and roads © OpenStreetMap' + (onPhoto() ? ` · Picture: ${SAT.by}` : ' · Land cover ESA WorldCover 2021');
 function picture3d() { // the view with its credits written underneath
   renderer.render(scene, camera); const c = renderer.domElement, o = document.createElement('canvas'), f = Math.max(13, Math.min(26, c.width / 85)), g = o.getContext('2d');
-  o.width = c.width; o.height = c.height + Math.round(f * 2); g.fillStyle = '#FBFAF6'; g.fillRect(0, 0, o.width, o.height); g.drawImage(c, 0, 0); g.fillStyle = '#46453E'; g.font = `${f}px sans-serif`; g.fillText(`BIO·X draft · ${SUN.on ? (SUN.map ? 'Hours of sun, ' : 'Sun at ' + clock(SUN.h) + ', ') + '21 ' + MON[SUN.m] + ' · ' : ''}${credit()}`, f, c.height + f * 1.35, o.width - f * 2); return o;
+  o.width = c.width; o.height = c.height + Math.round(f * 2); g.fillStyle = '#FBFAF6'; g.fillRect(0, 0, o.width, o.height); g.drawImage(c, 0, 0); g.fillStyle = '#46453E'; g.font = `${f}px sans-serif`; g.fillText(`BIO·X draft · ${SUN.on ? (SUN.map ? 'Hours of sun, ' : 'Sun at ' + clock(SUN.h) + ', ') + '21 ' + MON[SUN.m] + ' · ' : ''}${PLANTS.on && model.plants?.P?.length ? 'Suggested plants, fully grown, not reviewed · ' : ''}${credit()}`, f, c.height + f * 1.35, o.width - f * 2); return o;
 }
 function save() { const a = document.createElement('a'); a.download = `BIO-X 3D ${site.lat.toFixed(4)} ${site.lon.toFixed(4)}${onPhoto() ? ' satellite' : ''}.png`; a.href = picture3d().toDataURL('image/png'); a.click(); }
 function markBase() { document.querySelectorAll('#v3-base button').forEach(b => { const on = b.dataset.base === base; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); }); }
@@ -234,7 +316,7 @@ async function build() {
   let lost = false; if (base === 'sat') { wait(true, 'Loading the satellite picture…'); lost = !await getPhoto(); if (key !== built) return; if (lost) base = 'map'; }
   wipe(); G = ground(radius);
   const g = model.group = new THREE.Group(); g.add(...makeGround()); g.add(model.buildingsMesh = makeBuildings()); g.add(model.treesMesh = makeTrees()); g.add(makeMark()); scene.add(g);
-  const R = G.R, s = sun.shadow.camera; s.left = s.bottom = -R * 1.05; s.right = s.top = R * 1.05; s.near = R * .3; s.far = R * 4; s.updateProjectionMatrix(); sun.shadow.normalBias = R * .0012; sun.shadow.bias = -.0004; sunChanged(true);
+  const R = G.R, s = sun.shadow.camera; s.left = s.bottom = -R * 1.05; s.right = s.top = R * 1.05; s.near = R * .3; s.far = R * 4; s.updateProjectionMatrix(); sun.shadow.normalBias = R * .0012; sun.shadow.bias = -.0004; sunChanged(true); plantsChanged();
   camera.near = R / 150; camera.far = R * 14; controls.minDistance = R * .12; controls.maxDistance = R * 5.5; fit(); home();
   const {n, known} = model.count;
   $('#v3-key').innerHTML = n ? `<i style="background:#e9b98a"></i>Known height: ${known.toLocaleString('en-IN')}<br><i style="background:#e4e1d8"></i>Estimated height: ${(n - known).toLocaleString('en-IN')}` : 'No buildings mapped here.';
@@ -243,10 +325,10 @@ async function build() {
   box.classList.remove('busy');
 }
 if (innerWidth <= 860) $('#v3-panel').open = false; // on a phone, start with the list folded
-export const inside = () => ({THREE, model, G, sunAt, sunDay, sunHours, rooftops, siteCells}); // for checks
+export const inside = () => ({THREE, model, G, sunAt, sunDay, sunHours, rooftops, siteCells, PLANTS, camera, controls}); // for checks
 let watch = 0;
 export async function show() {
-  box.hidden = false; open = true; clearInterval(watch); watch = setInterval(() => { if (open && wanted() !== built) build().catch(fail); }, 400);
+  box.hidden = false; open = true; clearInterval(watch); watch = setInterval(() => { if (!open) return; if (wanted() !== built) build().catch(fail); else if (PLANTS.on && model.plants && PLANTS.picked !== Object.values(pick).join()) plantsChanged(); }, 400);
   try { await build(); fit(); } catch (e) { fail(e); }
 }
 function fail(e) { console.error(e); built = wanted(); box.classList.remove('busy'); note.textContent = 'The 3D view could not open here. It needs a browser with 3D graphics (WebGL) switched on.'; }
