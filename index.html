@@ -10,7 +10,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,900;1,9..40,400&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap">
-<link rel="stylesheet" href="style.css?v=2.7.1">
+<script type="importmap">{"imports": {"three": "./vendor/three/three.module.js"}}</script>
+<link rel="stylesheet" href="style.css?v=3.1.2">
 </head>
 <body>
 
@@ -76,10 +77,18 @@
     <div class="map-hud" id="hud">BORIVALI PILOT · CLICK A SITE</div>
     <div class="coord-readout" id="coords">19.2300°N · 72.8600°E</div>
     <div class="view-toggle">
-      <button class="view-btn active" data-mode="2d">2D</button>
-      <button class="view-btn" data-mode="3d">3D <span class="soon-dot">SOON</span></button>
+      <button class="view-btn active" data-mode="2d" aria-pressed="true">2D</button>
+      <button class="view-btn" data-mode="3d" aria-pressed="false">3D</button>
     </div>
-    <div class="view-toast" id="view-toast" role="status">3D terrain is not built yet.</div>
+    <div class="view-toast" id="view-toast" role="status">Choose a site on the map first, then open 3D.</div>
+    <div id="view3d" hidden>
+      <div id="v3-stage"></div>
+      <div id="v3-base" role="group" aria-label="Ground picture" hidden><button class="view-btn active" data-base="map" aria-pressed="true">MAP</button><button class="view-btn" data-base="sat" aria-pressed="false">SATELLITE</button></div>
+      <details class="v3-panel" id="v3-panel" open><summary>Layers and key</summary><div id="v3-layers" role="group" aria-label="What to show in 3D"></div><div id="v3-key"></div></details>
+      <div id="v3-tools"><button data-v3="home">Reset view</button><button data-v3="top">From above</button><button data-v3="save">Save picture</button></div>
+      <div id="v3-north" aria-hidden="true">▲<b>N</b></div>
+      <div id="v3-note"></div><div class="v3-wait">Building the 3D model…</div>
+    </div>
   </div>
 
   <main class="panel bracket-frame" id="panel">
@@ -121,7 +130,7 @@
 </div>
 
 <script src="vendor/leaflet.js"></script>
-<script src="app.js?v=2.7.1"></script>
-<script src="cover.js?v=2.7.1"></script>
+<script src="app.js?v=3.1.2"></script>
+<script src="cover.js?v=3.1.2"></script>
 </body>
 </html>

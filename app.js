@@ -1473,10 +1473,14 @@ $('#goto').onsubmit = e => {
 $('#state-btn').onclick = e => { e.stopPropagation(); const w = $('#state-wrap'), o = w.classList.toggle('open'); $('#state-btn').setAttribute('aria-expanded', o); };
 document.addEventListener('click', e => { if (!$('#state-wrap').contains(e.target)) { $('#state-wrap').classList.remove('open'); $('#state-btn').setAttribute('aria-expanded', false); } });
 let toastTimer;
-document.querySelectorAll('.view-btn').forEach(b => b.onclick = () => {
-  if (b.dataset.mode !== '3d') return;
-  $('#view-toast').classList.add('show'); clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('#view-toast').classList.remove('show'), 2600);
+let view3d = null;
+document.querySelectorAll('.view-toggle .view-btn').forEach(b => b.onclick = async () => {
+  const to3d = b.dataset.mode === '3d';
+  if (to3d && !site) { $('#view-toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#view-toast').classList.remove('show'), 3200); return; }
+  document.querySelectorAll('.view-toggle .view-btn').forEach(q => { q.classList.toggle('active', q === b); q.setAttribute('aria-pressed', q === b); });
+  $('.map-wrap').classList.toggle('in-3d', to3d);
+  if (to3d) { $('#view3d').hidden = false; $('#view3d').classList.add('busy'); view3d ??= await import('./view3d.js?v=3.1.2'); if ($('.map-wrap').classList.contains('in-3d')) view3d.show(); }
+  else { view3d?.hide(); $('#view3d').hidden = true; map.invalidateSize(); }
 });
 document.querySelectorAll('[data-nav]').forEach(a => a.onclick = e => {
   e.preventDefault();
