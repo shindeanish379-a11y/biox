@@ -295,3 +295,9 @@ ul { padding-left: 0; list-style: none; }
 @media (max-width: 860px) { .v3-panel { top: 96px; bottom: auto; padding: 7px 11px; z-index: 2; } #v3-tools { left: 14px; right: 14px; bottom: 76px; flex-direction: row; justify-content: center; } #v3-tools button { padding: 7px 10px; } #v3-note { font-size: 11px; line-height: 1.35; bottom: 8px; } }
 
 .leaflet-tooltip.ws-name { background: rgba(251,250,246,.92); border: 1.3px solid #6a0dad; border-radius: 8px; box-shadow: none; padding: 4px 9px; text-align: center; font-size: 12px; line-height: 1.3; color: #4b0a7a; } .leaflet-tooltip.ws-name b { font-size: 13.5px; }
+
+#v3-sun { left: auto; bottom: auto; right: 14px; top: 116px; width: 128px; max-height: calc(100% - 290px); overflow: auto; } #v3-sun[open] { width: 262px; } #v3-sunbody.off { display: none; } #v3-sun p { margin: 6px 0; }
+.v3-line { display: flex; gap: 6px; margin: 6px 0; } .v3-line select { flex: 1; min-width: 0; padding: 4px 6px; border: 1.3px solid var(--line); border-radius: 8px; background: var(--paper); font: inherit; } .v3-line button { border: 1.3px solid var(--line); border-radius: 99px; padding: 4px 10px; font-size: 12px; } #v3-hour { width: 100%; margin: 4px 0; }
+.v3-bars { display: flex; align-items: flex-end; gap: 3px; } .v3-bars span { flex: 1; text-align: center; font-size: 10px; } .v3-bars i { display: block; background: #d8c48a; border-radius: 2px 2px 0 0; } .v3-bars i.now { background: #A5321C; }
+#v3-sunkey span { display: inline-block; margin-right: 9px; white-space: nowrap; font-size: 12px; } #v3-sunkey i { display: inline-block; width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; border: 1px solid #8d897c; }
+@media (max-width: 860px) { #v3-sun { top: 96px; z-index: 3; max-height: calc(100% - 110px); } }
